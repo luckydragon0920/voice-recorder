@@ -132,18 +132,18 @@ footer { color: var(--muted); font-size: 12px; text-align: center; }
       <span id="audioLinks" class="row"></span>
     </div>
     <textarea id="copyFallback" rows="6" readonly hidden></textarea>
-    <p class="keys" id="takeMsg">按「複製並開啟整理頁」，在整理頁的「貼上逐字稿」貼上、存好，就會自動產生快速大綱與結論。</p>
+    <p class="keys" id="takeMsg">按「複製並開啟整理頁」，錄音檔會一起存到「下載」資料夾。在整理頁的「貼上逐字稿」貼上、在「附上錄音檔」選這個錄音檔，存好就會自動產生快速大綱與結論。</p>
     <div class="row"><button class="btn ghost" id="btnDiag">複製診斷紀錄（出問題時給小龍）</button></div>
     <div class="row"><button class="btn danger" id="btnNew">清除，開始新的錄音</button></div>
     <p class="notice warn" id="confirmNew" hidden>確定清除嗎？逐字稿和錄音檔會從這台裝置刪掉，沒下載的就找不回來。
       <span class="row"><button class="btn danger" id="btnNewYes">確定清除</button><button class="btn ghost" id="btnNewNo">取消</button></span></p>
   </section>
 
-  <footer>版本 1.2.3 ・ 錄音與逐字稿只存在這台裝置，不會上傳</footer>
+  <footer>版本 1.3.0 ・ 錄音與逐字稿只存在這台裝置，不會上傳</footer>
 </main>
 
 <script>
-const VERSION = "1.2.3";
+const VERSION = "1.3.0";
 const LS_KEY = "vr-session";
 const $ = (id) => document.getElementById(id);
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -467,6 +467,7 @@ function download(blob, name) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
+let audioFiles = []; // 這次錄音的檔案（通常 1 個；編碼中途換格式才會有好幾個）
 async function showTakeaway() {
   setState("done");
   $("clock").textContent = fmt(session.durationMs);
@@ -476,14 +477,15 @@ async function showTakeaway() {
   const box = $("audioLinks"); box.textContent = "";
   const ext = /mp4|aac/.test(session.mime) ? "m4a" : "webm";
   const parts = [...new Set(chunks.map((c) => c.part))].sort((a, b) => a - b);
+  audioFiles = parts.map((p, i) => ({
+    blob: () => new Blob(chunks.filter((c) => c.part === p).sort((x, y) => x.idx - y.idx).map((c) => c.blob), { type: /mp4|aac/.test(session.mime) ? "audio/mp4" : "audio/webm" }),
+    name: () => safeName() + (parts.length > 1 ? "_" + (i + 1) : "") + "." + ext,
+  }));
   if (!parts.length) { const s = document.createElement("span"); s.className = "keys"; s.textContent = "（這台裝置上沒有找到錄音檔）"; box.appendChild(s); }
   parts.forEach((p, i) => {
     const b = document.createElement("button"); b.className = "btn ghost";
     b.textContent = parts.length > 1 ? "下載錄音檔 " + (i + 1) : "下載錄音檔";
-    b.onclick = () => {
-      const blobs = chunks.filter((c) => c.part === p).sort((x, y) => x.idx - y.idx).map((c) => c.blob);
-      download(new Blob(blobs, { type: /mp4|aac/.test(session.mime) ? "audio/mp4" : "audio/webm" }), safeName() + (parts.length > 1 ? "_" + (i + 1) : "") + "." + ext);
-    };
+    b.onclick = () => download(audioFiles[i].blob(), audioFiles[i].name());
     box.appendChild(b);
   });
 }
@@ -494,7 +496,11 @@ $("btnCopyOpen").onclick = async () => {
   let copied = false;
   try { await navigator.clipboard.writeText(text); copied = true; } catch (e) {}
   const w = window.open(NOTES_URL, "_blank");
-  if (copied) $("takeMsg").textContent = "已複製（" + session.segments.length + " 段）" + (w ? "，整理頁已在新分頁打開。" : "。新分頁被擋住了，請手動打開整理頁：" + NOTES_URL) + "在「貼上逐字稿」貼上（⌘＋V／長按貼上）再按「存成一筆紀錄」。";
+  // 兩個網站不能直接傳檔案，所以順便把錄音檔存到「下載」，到整理頁的「附上錄音檔」選它
+  audioFiles.forEach((a) => download(a.blob(), a.name()));
+  const names = audioFiles.map((a) => "「" + a.name() + "」").join("、");
+  const audioTip = audioFiles.length ? "錄音檔" + names + "已存到「下載」資料夾，在「附上錄音檔」選它，" : "";
+  if (copied) $("takeMsg").textContent = "已複製（" + session.segments.length + " 段）" + (w ? "，整理頁已在新分頁打開。" : "。新分頁被擋住了，請手動打開整理頁：" + NOTES_URL) + "在「貼上逐字稿」貼上（⌘＋V／長按貼上），" + audioTip + "再按「存成一筆紀錄」。";
   else { const f = $("copyFallback"); f.value = text; f.hidden = false; f.focus(); f.select(); $("takeMsg").textContent = "自動複製失敗，請在上面的框裡全選後複製，再到整理頁貼上。"; }
 };
 $("btnCopy").onclick = async () => {
